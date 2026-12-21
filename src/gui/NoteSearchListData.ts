@@ -1,23 +1,15 @@
-import { Note } from 'src'
+import type { Note } from '../index'
 import { assert } from '../shared/assert'
 
+import type { MatchRange } from './findMatches'
 import { GenericListData } from './GenericListData'
-
-export interface NoteSearchResult {
-  id: string
-  note: Note
-  strippedContent: string
-  fragments: string[]
-  matchCount: number
-}
+import type { MatchedNote } from './matchNotes'
 
 export type NoteItemData = {
   type: 'note'
   id: string
   note: Note
   title: string
-  updated_time: number
-  folderTitle: string
   matchCount: number
 }
 
@@ -26,6 +18,7 @@ export type FragmentItemData = {
   id: string
   noteId: string
   fragment: string
+  highlights: MatchRange[]
   line: number
 }
 
@@ -44,94 +37,77 @@ export const isFragmentItem = (item: NoteSearchItemData): item is FragmentItemDa
   return item.type === 'fragment'
 }
 
-export class NoteSearchListData extends GenericListData<Item> {
-  private collapsedResultIndexToCountMap: Map<number, number> = new Map()
-  private collapsedRowCount: number = 0
-  private orderedResults: NoteSearchItemData[]
+export function flattenMatchedNotes(matchedNotes: MatchedNote[]): NoteSearchItemData[] {
+  return matchedNotes.flatMap(({ note, matches }): NoteSearchItemData[] => [
+    { type: 'note', id: note.id, note, title: note.title, matchCount: matches.length },
+    ...matches.map(({ fragment, highlights, line }, index): FragmentItemData => {
+      return { type: 'fragment', id: `${note.id}-${index}`, noteId: note.id, fragment, highlights, line }
+    }),
+  ])
+}
 
-  constructor(orderedResults: NoteSearchItemData[]) {
+export class NoteSearchListData extends GenericListData<Item> {
+  private collapsedNoteIds: Set<string>
+  private orderedResults: NoteSearchItemData[]
+  private visibleResults: NoteSearchItemData[]
+
+  /** Pass the same `collapsedNoteIds` to a new instance to keep notes collapsed when the results are reordered. */
+  constructor(orderedResults: NoteSearchItemData[], collapsedNoteIds: Set<string> = new Set()) {
     super()
 
     this.orderedResults = orderedResults
-  }
-
-  resultsUpdated() {
-    this.clearCollapsed()
-    this.invalidate()
-  }
-
-  clearCollapsed() {
-    this.collapsedResultIndexToCountMap.clear()
-    this.collapsedRowCount = 0
+    this.collapsedNoteIds = collapsedNoteIds
+    this.updateVisibleResults()
   }
 
   setCollapsed(index: number, collapsed: boolean) {
-    const { result } = this.getItemAtIndexImplementation(index)
-
-    const resultIndex = this.orderedResults.indexOf(result)
-    const prevCollapsed = this.collapsedResultIndexToCountMap.has(resultIndex)
-    if (prevCollapsed === collapsed) {
+    const { isCollapsed, result } = this.getItemAtIndex(index)
+    if (!isNoteItem(result) || isCollapsed === collapsed) {
       return
     }
 
-    if (isNoteItem(result)) {
-      if (collapsed) {
-        this.collapsedResultIndexToCountMap.set(resultIndex, result.matchCount)
-        this.collapsedRowCount += result.matchCount
-      } else {
-        this.collapsedResultIndexToCountMap.delete(resultIndex)
-        this.collapsedRowCount -= result.matchCount
-      }
+    if (collapsed) {
+      this.collapsedNoteIds.add(result.id)
+    } else {
+      this.collapsedNoteIds.delete(result.id)
     }
 
-    this.invalidate()
+    this.updateVisibleResults()
   }
 
   setAllCollapsed() {
-    this.clearCollapsed()
-    for (const [resultIndex, result] of this.orderedResults.entries()) {
-      if (!isNoteItem(result)) {
-        continue
+    for (const result of this.orderedResults) {
+      if (isNoteItem(result) && result.matchCount > 0) {
+        this.collapsedNoteIds.add(result.id)
       }
-
-      this.collapsedResultIndexToCountMap.set(resultIndex, result.matchCount)
-      this.collapsedRowCount += result.matchCount
     }
 
+    this.updateVisibleResults()
+  }
+
+  setAllExpanded() {
+    this.collapsedNoteIds.clear()
+    this.updateVisibleResults()
+  }
+
+  private updateVisibleResults() {
+    this.visibleResults = this.orderedResults.filter(
+      (result) => isNoteItem(result) || !this.collapsedNoteIds.has(result.noteId),
+    )
     this.invalidate()
   }
 
-  getAnyCollapsed() {
-    return this.collapsedResultIndexToCountMap.size > 0
-  }
-
   protected getItemAtIndexImplementation(index: number): Item {
-    let resultIndex = -1
-    let totalCollapsedRowCount = 0
-
-    for (resultIndex = 0; resultIndex < this.orderedResults.length; resultIndex++) {
-      if (resultIndex - totalCollapsedRowCount === index) {
-        break
-      }
-
-      // Skip over collapsed rows
-      const collapsedRowCount = this.collapsedResultIndexToCountMap.get(resultIndex)
-      if (collapsedRowCount != null) {
-        totalCollapsedRowCount += collapsedRowCount
-        resultIndex += collapsedRowCount
-      }
-    }
-
-    const result = this.orderedResults[resultIndex]
+    const result = this.visibleResults[index]
     assert(result, `No result found at index ${index}`)
 
     return {
-      isCollapsed: this.collapsedResultIndexToCountMap.has(resultIndex),
+      isCollapsed: isNoteItem(result) && this.collapsedNoteIds.has(result.id),
       result,
     }
   }
 
   protected getItemCountImplementation(): number {
-    return this.orderedResults.length - this.collapsedRowCount
+    return this.visibleResults.length
   }
 }

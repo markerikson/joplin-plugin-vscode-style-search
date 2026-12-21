@@ -10,26 +10,24 @@ export interface ComplexTerm {
   type: 'regex' | 'text'
   value: string
   scriptType: any
-  valueRegex?: string
+  valueRegex: string
+  /** The part of the note the term applies to. `_` means both title and body. */
+  field: keyof Terms
 }
 
 function pregQuote(str: string, delimiter = '') {
   return `${str}`.replace(new RegExp(`[.\\\\+*?\\[\\^\\]$(){}=!<>|:\\${delimiter || ''}-]`, 'g'), '\\$&')
 }
 
-function queryTermToRegex(term: any) {
-  while (term.length && term.indexOf('*') === 0) {
-    term = term.substr(1)
-  }
+const WILDCARD_REGEX = `[^${pregQuote(' \t\n\r,.,+-*?!={}<>|:"\'()[]')}]*`
 
-  let regexString = pregQuote(term)
-  if (regexString[regexString.length - 1] === '*') {
-    regexString =
-      `${regexString.substr(0, regexString.length - 2)}[^${pregQuote(' \t\n\r,.,+-*?!={}<>|:"\'()[]')}]` + '*?'
-    // regexString = regexString.substr(0, regexString.length - 2) + '.*?';
-  }
-
-  return regexString
+function queryTermToRegex(term: string) {
+  return term
+    .trim()
+    .replace(/^\*+/, '')
+    .split(/\*+/)
+    .map((part) => pregQuote(part).replace(/\s+/g, '\\s+'))
+    .join(WILDCARD_REGEX)
 }
 
 function parseQuery(query: string) {
@@ -81,9 +79,16 @@ function parseQuery(query: string) {
           value: term,
           scriptType: 'en', // scriptType(term),
           valueRegex: queryTermToRegex(term),
+          field: col,
         }
       } else {
-        terms[col][i] = { type: 'text', value: term, scriptType: 'en' /*scriptType(term)*/ }
+        terms[col][i] = {
+          type: 'text',
+          value: term,
+          scriptType: 'en', // scriptType(term),
+          valueRegex: queryTermToRegex(term),
+          field: col,
+        }
       }
     }
 
@@ -128,7 +133,7 @@ type ParsedQuery = ReturnType<typeof parseQuery>
 export function allParsedQueryTerms(parsedQuery: ParsedQuery) {
   if (!parsedQuery || !parsedQuery.termCount) return []
 
-  let output: (string | ComplexTerm)[] = []
+  let output: ComplexTerm[] = []
   for (const col in parsedQuery.terms) {
     if (!parsedQuery.terms.hasOwnProperty(col)) continue
     output = output.concat(parsedQuery.terms[col])

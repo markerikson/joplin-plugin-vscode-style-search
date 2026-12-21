@@ -1,21 +1,21 @@
 import * as React from 'react'
-import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
+import { useState, useLayoutEffect, useRef, useMemo } from 'react'
 import * as ReactDOM from 'react-dom/client'
 
-import { useAsync } from 'react-use'
+import { useAsync, useDebounce } from 'react-use'
 import classnames from 'classnames'
 import orderBy from 'lodash/orderBy'
 
 import { ChannelClient, ChannelErrors, PostMessageTarget } from '../shared/channelRpc'
 
-import type { Folder, HandlerType, Note } from '../index'
+import type { Folder, HandlerType } from '../index'
 
 import './tailwind.css'
 import './variables.css'
 import searchStyles from './SearchFiles.module.css'
 import { keywords } from './searchProcessing'
-import { ParsedNote, parseNote } from './noteParsings'
-import { isFragmentItem, NoteItemData, NoteSearchItemData, NoteSearchListData } from './NoteSearchListData'
+import { MatchedNote, matchNotes } from './matchNotes'
+import { flattenMatchedNotes, isFragmentItem, NoteSearchListData } from './NoteSearchListData'
 import ResultsList from './ResultsList'
 import { FilterButton } from './FilterButton'
 
@@ -46,7 +46,32 @@ const client = new ChannelClient<HandlerType>({
   timeout: 10000,
 })
 
-const NO_RESULTS: ParsedNote[] = []
+const SEARCH_DEBOUNCE_MS = 250
+
+interface SearchOutcome {
+  searchText: string
+  titlesOnly: boolean
+  matchedNotes: MatchedNote[]
+  folders: Folder[]
+  errorMessage?: string
+}
+
+const NO_RESULTS: MatchedNote[] = []
+
+async function runSearch(searchText: string, titlesOnly: boolean): Promise<SearchOutcome> {
+  const outcome: SearchOutcome = { searchText, titlesOnly, matchedNotes: NO_RESULTS, folders: [] }
+  if (!searchText.trim()) {
+    return outcome
+  }
+
+  try {
+    const { notes, folders } = await client.stub.search({ searchText, titlesOnly })
+    return { ...outcome, folders, matchedNotes: matchNotes(notes, keywords(searchText), folders, titlesOnly) }
+  } catch (error) {
+    // Errors sent over the RPC channel are plain objects, not Error instances.
+    return { ...outcome, errorMessage: (error as { message?: string })?.message ?? 'Unknown error' }
+  }
+}
 
 enum SortType {
   Relevance = 'Relevance',
@@ -67,56 +92,33 @@ function App() {
   const [sortType, setSortType] = useState(SortType.Relevance)
   const [sortDirection, setSortDirection] = useState(SortDirection.Descending)
 
-  const {
-    value: searchResults,
-    loading,
-    error,
-  } = useAsync(async () => {
-    const parsedKeywords = keywords(searchText)
-    let noteListData: NoteSearchItemData[] = []
-    let notes: Note[] = []
-    let folders: Folder[] = []
-    let parsedNotes: ParsedNote[] = []
-    if (searchText) {
-      const searchResult = await client.stub.search({ searchText: searchText, titlesOnly })
-      notes = searchResult.notes
-      folders = searchResult.folders
+  const [debouncedText, setDebouncedText] = useState(searchText)
+  useDebounce(() => setDebouncedText(searchText), SEARCH_DEBOUNCE_MS, [searchText])
 
-      parsedNotes = notes.map((note) => parseNote(note, parsedKeywords, folders, titlesOnly)).filter(Boolean)
-    }
+  const { value: outcome } = useAsync(() => runSearch(debouncedText, titlesOnly), [debouncedText, titlesOnly])
+  const searchResults = outcome?.searchText === searchText && outcome.titlesOnly === titlesOnly ? outcome : null
 
-    return { notes, noteListData, parsedNotes, folders }
-  }, [searchText, titlesOnly])
+  const matchedNotes = searchResults?.matchedNotes ?? NO_RESULTS
 
-  const parsedNoteResults = searchResults?.parsedNotes ?? NO_RESULTS
+  const collapsedNoteIds = useMemo(() => new Set<string>(), [matchedNotes])
 
-  const [listData, results, sortedResults] = useMemo(() => {
-    let sortedResults = parsedNoteResults
+  const [listData, results] = useMemo(() => {
+    let sortedNotes = matchedNotes
     const direction = sortDirection === SortDirection.Ascending ? 'asc' : 'desc'
-    const sortFields: Record<SortType, keyof NoteItemData> = {
-      [SortType.FolderName]: 'folderTitle',
-      [SortType.NoteName]: 'title',
-      [SortType.Matches]: 'matchCount',
-      [SortType.Updated]: 'updated_time',
-      // ignored
-      [SortType.Relevance]: 'id',
+    const sortValues: Record<Exclude<SortType, SortType.Relevance>, (matchedNote: MatchedNote) => string | number> = {
+      [SortType.FolderName]: ({ folderTitle }) => folderTitle,
+      [SortType.NoteName]: ({ note }) => note.title,
+      [SortType.Matches]: ({ matches }) => matches.length,
+      [SortType.Updated]: ({ note }) => note.updated_time,
     }
 
     if (sortType !== SortType.Relevance) {
-      const sortField = sortFields[sortType]
-      sortedResults = orderBy(parsedNoteResults, (r) => r.noteItem[sortField], [direction])
+      sortedNotes = orderBy(matchedNotes, sortValues[sortType], [direction])
     }
 
-    const finalSortedResults = sortedResults.map((parsedNote) => [parsedNote.noteItem, ...parsedNote.fragmentItems])
-    const flattenedResults: NoteSearchItemData[] = finalSortedResults.flat()
-
-    const noteListData = new NoteSearchListData(flattenedResults)
-    return [noteListData, flattenedResults, sortedResults] as const
-  }, [parsedNoteResults, sortType, sortDirection])
-
-  useEffect(() => {
-    listData.resultsUpdated()
-  }, [listData, results, results.length])
+    const flattenedResults = flattenMatchedNotes(sortedNotes)
+    return [new NoteSearchListData(flattenedResults, collapsedNoteIds), flattenedResults] as const
+  }, [matchedNotes, collapsedNoteIds, sortType, sortDirection])
 
   const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const { value } = e.target
@@ -160,11 +162,13 @@ function App() {
 
   let rendered: React.ReactNode = null
 
-  if (!searchText) {
+  if (!searchText.trim()) {
     rendered = 'Enter a search term'
-  } else if (loading) {
+  } else if (!searchResults) {
     rendered = 'Loading...'
-  } else if (searchResults.parsedNotes.length === 0) {
+  } else if (searchResults.errorMessage) {
+    rendered = <div role="alert">Search failed: {searchResults.errorMessage}</div>
+  } else if (matchedNotes.length === 0) {
     rendered = 'No results found'
   } else {
     const totalMatches = results.filter((r) => isFragmentItem(r)).length
@@ -203,16 +207,15 @@ function App() {
               icon="collapse"
               tooltip="Collapse All"
             />
-            <FilterButton active={false} toggle={() => listData.resultsUpdated()} icon="expand" tooltip="Expand All" />
+            <FilterButton active={false} toggle={() => listData.setAllExpanded()} icon="expand" tooltip="Expand All" />
           </div>
         </div>
 
         <div className="mb-1">
-          {totalMatches} matches in {searchResults.notes.length} notes
+          {totalMatches} matches in {matchedNotes.length} notes
         </div>
         <div className="grow">
           <ResultsList
-            query={searchText}
             results={results}
             folders={searchResults.folders}
             listData={listData}
@@ -226,9 +229,6 @@ function App() {
       </>
     )
   }
-
-  const anyCollapsed = listData.getAnyCollapsed()
-  const isSuccess = !!searchText && !loading
 
   return (
     <div className={searchStyles.SearchFiles}>

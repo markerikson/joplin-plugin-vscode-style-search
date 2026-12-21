@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo } from 'react'
 import AutoSizer from 'react-virtualized-auto-sizer'
 
-import { NoteSearchResult, NoteSearchListData, Item, NoteSearchItemData } from './NoteSearchListData'
+import { NoteSearchListData, Item, NoteSearchItemData } from './NoteSearchListData'
 import { STATUS_RESOLVED, STATUS_PENDING } from './GenericListData'
 import { GenericList } from './GenericList'
 import type { ItemData } from './ResultsListRow'
@@ -10,7 +10,6 @@ import styles from './ResultsList.module.css'
 import { Folder } from 'src'
 
 interface ResultsListProps {
-  query: string
   status: 'pending' | 'resolved'
   results: NoteSearchItemData[]
   folders: Folder[]
@@ -19,27 +18,18 @@ interface ResultsListProps {
   openNote: (noteId: string, line?: number) => void
 }
 
-export default function ResultsList({
-  query,
-  status,
-  results,
-  listData,
-  folders,
-  titlesOnly,
-  openNote,
-}: ResultsListProps) {
+export default function ResultsList({ status, results, listData, folders, titlesOnly, openNote }: ResultsListProps) {
   const isPending = status === STATUS_PENDING
 
   const itemData = useMemo<ItemData>(() => {
     return {
       listData,
-      query,
       results,
       folders,
       titlesOnly,
       openNote,
     }
-  }, [listData, query, results, folders, openNote])
+  }, [listData, results, folders, titlesOnly, openNote])
 
   if (status === STATUS_RESOLVED && results.length === 0) {
     return <div>No results found somehow!</div>

@@ -76,7 +76,18 @@ async function searchNotes(queryOptions: SearchQueryOptions): Promise<NotesSearc
 
   const query = titlesOnly ? `title:${searchText}` : searchText
 
-  const fields = ['id', 'title', 'body', 'parent_id', 'is_todo', 'todo_completed', 'todo_due', 'order', 'created_time']
+  const fields = [
+    'id',
+    'title',
+    'body',
+    'parent_id',
+    'is_todo',
+    'todo_completed',
+    'todo_due',
+    'order',
+    'created_time',
+    'updated_time',
+  ]
 
   while (true) {
     const res: SearchResponse<Note> = await joplin.data.get(['search'], {

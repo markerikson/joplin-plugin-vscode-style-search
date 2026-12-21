@@ -1,33 +1,27 @@
-import { ReactNode, useMemo } from 'react'
+import { ReactNode } from 'react'
 
-import { findMatches } from './findMatches'
+import type { MatchRange } from './findMatches'
 
 import styles from './HighlightMatch.module.css'
 
-export default function HighlightMatch({
-  caseSensitive,
-  needle,
-  text,
-}: {
-  caseSensitive: boolean
-  needle: string
-  text: string
-}) {
-  const tuples = useMemo(() => findMatches(text, needle, caseSensitive), [caseSensitive, needle, text])
+export default function HighlightMatch({ ranges, text }: { ranges: MatchRange[]; text: string }) {
+  const children: ReactNode[] = []
+  let position = 0
 
-  let children: ReactNode[] = []
-  tuples.forEach(([nonMatch, match]) => {
-    if (nonMatch) {
-      children.push(<span key={children.length}>{nonMatch}</span>)
+  for (const { start, end } of ranges) {
+    if (start > position) {
+      children.push(<span key={children.length}>{text.slice(position, start)}</span>)
     }
-    if (match) {
-      children.push(
-        <mark className={styles.Match} key={children.length}>
-          {match}
-        </mark>,
-      )
-    }
-  })
+    children.push(
+      <mark className={styles.Match} key={children.length}>
+        {text.slice(start, end)}
+      </mark>,
+    )
+    position = end
+  }
+  if (position < text.length) {
+    children.push(<span key={children.length}>{text.slice(position)}</span>)
+  }
 
-  return children as any
+  return <>{children}</>
 }

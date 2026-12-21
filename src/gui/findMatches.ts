@@ -1,47 +1,24 @@
-export function findMatches(
-  text: string,
-  needle: string,
-  caseSensitive: boolean
-): [nonMatch: string, match: string][] {
-  let tuples: [nonMatch: string, match: string][] = [];
+export interface MatchRange {
+  start: number
+  end: number
+}
 
-  let safeNeedle = needle;
-  let safeText = text;
-  if (!caseSensitive) {
-    safeNeedle = needle.toLocaleLowerCase();
-    safeText = text.toLocaleLowerCase();
-  }
+/** Returns the ranges matched by any of the patterns, in text order, with overlapping ranges merged. */
+export function findMatches(text: string, patterns: RegExp[]): MatchRange[] {
+  const found = patterns
+    .flatMap((pattern) =>
+      Array.from(text.matchAll(pattern), (match) => ({ start: match.index, end: match.index + match[0].length })),
+    )
+    .sort((a, b) => a.start - b.start)
 
-  let pendingNonMatch = "";
-  let pendingMatch = "";
-
-  for (let index = 0; index < safeText.length; index++) {
-    const textCharacter = text[index];
-    const safeTextCharacter = safeText[index];
-
-    const pendingMatchCharacterIndex = pendingMatch.length;
-    const needleCharacter = safeNeedle[pendingMatchCharacterIndex];
-
-    if (safeTextCharacter === needleCharacter) {
-      pendingMatch += textCharacter;
-
-      if (pendingMatch.length === safeNeedle.length) {
-        tuples.push([pendingNonMatch, pendingMatch]);
-
-        pendingNonMatch = "";
-        pendingMatch = "";
-      }
+  const merged: MatchRange[] = []
+  for (const range of found) {
+    const previous = merged[merged.length - 1]
+    if (previous && range.start < previous.end) {
+      previous.end = Math.max(previous.end, range.end)
     } else {
-      pendingNonMatch = pendingNonMatch + pendingMatch + textCharacter;
-      pendingMatch = "";
-    }
-
-    if (index === safeText.length - 1) {
-      if (pendingNonMatch || pendingMatch) {
-        tuples.push([pendingNonMatch + pendingMatch, ""]);
-      }
+      merged.push(range)
     }
   }
-
-  return tuples;
+  return merged
 }
