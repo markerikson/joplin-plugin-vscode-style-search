@@ -19,6 +19,7 @@ export default function Expandable({
   headerClassName = '',
   iconClassName = '',
   onChange = noopOnChange,
+  open,
   persistenceKey,
   style,
   useBlockLayoutWhenExpanded = true,
@@ -31,6 +32,8 @@ export default function Expandable({
   headerClassName?: string
   iconClassName?: string
   onChange?: (value: boolean) => void
+  /** Makes the component controlled: `onChange` must update this value. */
+  open?: boolean
   persistenceKey?: string
   style?: CSSProperties
   useBlockLayoutWhenExpanded?: boolean
@@ -40,7 +43,26 @@ export default function Expandable({
   if (persistenceKey !== undefined) {
     defaultOpen = isExpanded(persistenceKey) ?? defaultOpen
   }
-  const [isOpen, setIsOpen] = useState(defaultOpen)
+  const [isOpenState, setIsOpen] = useState(defaultOpen)
+  const isOpen = open ?? isOpenState
+
+  const toggle = () => {
+    const newIsOpen = !isOpen
+
+    if (open !== undefined) {
+      onChange(newIsOpen)
+      return
+    }
+
+    // In case this change triggers a re-render that suspends, it should be in a transition.
+    startTransition(() => {
+      onChange(newIsOpen)
+      setIsOpen(newIsOpen)
+      if (persistenceKey !== undefined) {
+        persistIsExpanded(persistenceKey, newIsOpen)
+      }
+    })
+  }
 
   const onClick = (event: MouseEvent) => {
     if (event.defaultPrevented) {
@@ -53,16 +75,7 @@ export default function Expandable({
       return
     }
 
-    const newIsOpen = !isOpen
-
-    // In case this change triggers a re-render that suspends, it should be in a transition.
-    startTransition(() => {
-      onChange(newIsOpen)
-      setIsOpen(newIsOpen)
-      if (persistenceKey !== undefined) {
-        persistIsExpanded(persistenceKey, newIsOpen)
-      }
-    })
+    toggle()
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -70,18 +83,11 @@ export default function Expandable({
       case 'Enter':
       case 'NumpadEnter':
       case ' ':
+        // Space would also scroll the list.
+        event.preventDefault()
         event.stopPropagation()
 
-        const newIsOpen = !isOpen
-
-        // In case this change triggers a re-render that suspends, it should be in a transition.
-        startTransition(() => {
-          onChange(newIsOpen)
-          setIsOpen(newIsOpen)
-          if (persistenceKey !== undefined) {
-            persistIsExpanded(persistenceKey, newIsOpen)
-          }
-        })
+        toggle()
         break
     }
   }

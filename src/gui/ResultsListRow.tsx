@@ -21,7 +21,6 @@ export const ITEM_SIZE = 20
 export type ItemData = {
   listData: NoteSearchListData
   folders: Folder[]
-  query: string
   titlesOnly: boolean
   openNote: (noteId: string, line?: number) => void
 }
@@ -55,7 +54,7 @@ export default function ResultsListItem({
       />
     )
   } else if (isFragmentItem(result)) {
-    return <MatchRow query={itemData.query} result={result} style={style} openNote={openNote} />
+    return <MatchRow result={result} style={style} openNote={openNote} />
   } else {
     throw Error('Unexpected result type')
   }
@@ -88,6 +87,7 @@ function LocationRow({
     openNote(result.id)
   }
 
+  const isExpandable = !titlesOnly && matchCount > 0
   const parentFolder = folders.find((folder) => folder.id === note.parent_id)
   const parentFolderTitle = parentFolder?.title ?? ''
 
@@ -98,9 +98,9 @@ function LocationRow({
         {parentFolderTitle ? `${parentFolderTitle} > ` : null}
         {title}
       </div>
-      {titlesOnly ? null : (
+      {isExpandable ? (
         <div className={styles.Count}>({matchCount === 1 ? '1 match' : `${matchCount} matches`})</div>
-      )}
+      ) : null}
 
       <Icon className={styles.LocationIcon} type="open" title="Open Note" onClick={handleOpenNoteClicked} />
     </>
@@ -114,15 +114,15 @@ function LocationRow({
     </span>
   )
 
-  if (!titlesOnly) {
+  if (isExpandable) {
     rowContent = (
       <Expandable
         children={null}
-        defaultOpen={titlesOnly ? false : !isCollapsed}
         header={noteHeaderContent}
         headerClassName={styles.LocationRow}
-        key={id + isCollapsed.toString() /* Re-apply defaultCollapsed if row content changes */}
-        onChange={(collapsed) => listData.setCollapsed(index, !collapsed)}
+        key={id}
+        onChange={(open) => listData.setCollapsed(index, !open)}
+        open={!isCollapsed}
       />
     )
   }
@@ -131,13 +131,12 @@ function LocationRow({
 }
 
 interface MatchRowProps {
-  query: string
   result: FragmentItemData
   style: CSSProperties
   openNote: (noteId: string, line?: number) => void
 }
 
-function MatchRow({ query, result, style, openNote }: MatchRowProps) {
+function MatchRow({ result, style, openNote }: MatchRowProps) {
   return (
     <div
       className={styles.MatchRow}
@@ -147,7 +146,7 @@ function MatchRow({ query, result, style, openNote }: MatchRowProps) {
       style={style}
     >
       <span className={styles.GroupLine}>&nbsp;&nbsp;</span>
-      <HighlightMatch caseSensitive={false} needle={query} text={result.fragment} />
+      <HighlightMatch ranges={result.highlights} text={result.fragment} />
     </div>
   )
 }
