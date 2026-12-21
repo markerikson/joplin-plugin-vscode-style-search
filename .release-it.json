@@ -1,0 +1,20 @@
+{
+  "$schema": "https://unpkg.com/release-it@21/schema/release-it.json",
+  "git": {
+    "requireBranch": "master"
+  },
+  "npm": {
+    "publish": false
+  },
+  "hooks": {
+    "before:init": ["yarn typecheck", "yarn test"]
+  },
+  "plugins": {
+    "@release-it/bumper": {
+      "out": {
+        "file": "src/manifest.json",
+        "type": "application/json"
+      }
+    }
+  }
+}
